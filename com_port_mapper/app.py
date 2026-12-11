@@ -16,14 +16,365 @@ def _bootstrap_common_imports() -> None:
 
 _bootstrap_common_imports()
 from rapidpy_common.gaussmeter import gaussmeter_driver_status  # noqa: E402
+from rapidpy_common.glass import (  # noqa: E402
+    GLASS,
+    apply_glass_shadow,
+    apply_glassmorphism_theme,
+    install_glass_shell,
+)
 from rapidpy_common.ui import (  # noqa: E402
-    apply_card_shadow,
-    apply_liquid_glass_theme,
     apply_window_bounds_guard,
+    load_app_icon,
     set_app_icon,
+    workspace_window_size,
 )
 
 from .probe import PortProbeResult, sweep_ports  # noqa: E402
+
+
+_ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+_ICON_NAME = "com_port_mapper_icon.png"
+
+_STATUS_PREFIXES: dict[str, str] = {
+    "neutral": "STATUS",
+    "ready": "READY",
+    "active": "ACTIVE",
+    "warning": "WARNING",
+    "error": "ERROR",
+    "unavailable": "UNAVAILABLE",
+    "simulated": "SIMULATED",
+}
+
+
+def _set_semantic_chip(
+    label: QtWidgets.QLabel,
+    text: str,
+    level: str = "neutral",
+    *,
+    accessible_name: str | None = None,
+    show_prefix: bool = True,
+) -> None:
+    """Apply a stylesheet-driven semantic status state with an explicit text prefix."""
+    normalized = str(level).strip().lower()
+    if normalized not in _STATUS_PREFIXES:
+        normalized = "neutral"
+    prefix = _STATUS_PREFIXES[normalized]
+    message = (str(text).strip() or "No status available") if show_prefix else text
+    visible = (
+        message
+        if (not show_prefix or message.upper().startswith(f"{prefix} —") or message.upper().startswith(f"{prefix}:"))
+        else f"{prefix} — {message}"
+    )
+    label.setProperty("status", normalized)
+    label.setText(visible)
+    if accessible_name:
+        label.setAccessibleName(accessible_name)
+    label.setAccessibleDescription(f"{prefix.title()} state. {message}")
+    style = label.style()
+    style.unpolish(label)
+    style.polish(label)
+    label.update()
+
+
+COM_PORT_MAPPER_QSS = f"""
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QFrame#glassHeader {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.92), stop:1 rgba(255, 250, 248, 0.78));
+    border: 1px solid rgba(122, 2, 25, 0.20);
+    border-radius: 16px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#glassHeaderTitle {{
+    color: {GLASS.maroon_dark};
+    font-size: 19px;
+    font-weight: 780;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#glassHeaderSubtitle {{
+    color: {GLASS.muted};
+    font-size: 11px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#brandMark {{
+    background: transparent;
+    border: none;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QFrame#card {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.88), stop:1 rgba(255, 252, 250, 0.72));
+    border: 1px solid rgba(255, 255, 255, 0.95);
+    border-bottom-color: rgba(122, 2, 25, 0.16);
+    border-radius: 15px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QFrame#liveHeroCard {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.94), stop:1 rgba(255, 249, 246, 0.80));
+    border: 1px solid rgba(122, 2, 25, 0.22);
+    border-left: 4px solid {GLASS.maroon};
+    border-radius: 15px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QFrame#summaryStrip {{
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.84), stop:1 rgba(255, 250, 247, 0.68));
+    border: 1px solid rgba(255, 255, 255, 0.94);
+    border-bottom-color: rgba(122, 2, 25, 0.16);
+    border-radius: 14px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QFrame#metricTile {{
+    background: rgba(255, 255, 255, 0.76);
+    border: 1px solid rgba(122, 2, 25, 0.14);
+    border-left: 3.5px solid rgba(122, 2, 25, 0.35);
+    border-radius: 10px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QFrame#metricTile[accent="maroon"] {{
+    border-left: 3.5px solid {GLASS.maroon};
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QFrame#metricTile[accent="gold"] {{
+    border-left: 3.5px solid #c98a00;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QFrame#metricTile[accent="danger"] {{
+    border-left: 3.5px solid #b91c1c;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QFrame#metricTile[accent="teal"] {{
+    border-left: 3.5px solid {GLASS.teal};
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#metricKey {{
+    color: {GLASS.muted};
+    font-size: 9.5px;
+    font-weight: 740;
+    letter-spacing: 0.7px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#metricValue {{
+    color: #261E21;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 16px;
+    font-weight: 780;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#metricValue[emphasis="maroon"] {{
+    color: {GLASS.maroon_dark};
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#metricValue[emphasis="danger"] {{
+    color: #991b1b;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#metricSub {{
+    color: {GLASS.muted};
+    font-size: 10px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#sectionEyebrow {{
+    color: {GLASS.maroon};
+    font-size: 9.5px;
+    font-weight: 760;
+    letter-spacing: 0.7px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#cardTitle {{
+    color: {GLASS.maroon_dark};
+    font-size: 13.5px;
+    font-weight: 760;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#subtitle,
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#hint {{
+    color: {GLASS.muted};
+    font-size: 10.5px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#metaPill {{
+    background: rgba(122, 2, 25, 0.08);
+    border: 1px solid rgba(122, 2, 25, 0.18);
+    border-radius: 8px;
+    padding: 2px 9px;
+    color: {GLASS.maroon_dark};
+    font-size: 10.5px;
+    font-weight: 700;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#scopeNote {{
+    color: #4f4144;
+    background: rgba(255, 251, 244, 0.80);
+    border: 1px solid rgba(180, 120, 10, 0.24);
+    border-left: 3px solid {GLASS.gold};
+    border-radius: 9px;
+    padding: 5px 9px;
+    font-size: 10px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#statusChip,
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#valuePill {{
+    background: rgba(255, 255, 255, 0.86);
+    border: 1px solid rgba(73, 59, 62, 0.24);
+    border-radius: 9px;
+    padding: 4px 9px;
+    color: #3f3235;
+    font-size: 10.5px;
+    font-weight: 680;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#statusChip[status="ready"],
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#valuePill[status="ready"] {{
+    color: #14532d;
+    background: rgba(220, 252, 231, 0.90);
+    border-color: rgba(21, 128, 61, 0.45);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#statusChip[status="active"],
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#valuePill[status="active"] {{
+    color: #713f12;
+    background: rgba(254, 249, 195, 0.92);
+    border-color: rgba(202, 138, 4, 0.50);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#statusChip[status="warning"],
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#valuePill[status="warning"] {{
+    color: #7c2d12;
+    background: rgba(255, 237, 213, 0.92);
+    border-color: rgba(180, 83, 9, 0.48);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#statusChip[status="error"],
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#valuePill[status="error"],
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#statusChip[status="unavailable"],
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#valuePill[status="unavailable"] {{
+    color: #7f1d1d;
+    background: rgba(254, 226, 226, 0.92);
+    border-color: rgba(185, 28, 28, 0.50);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#statusChip[status="simulated"],
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QLabel#valuePill[status="simulated"] {{
+    color: #4c1d95;
+    background: rgba(237, 233, 254, 0.92);
+    border-color: rgba(109, 40, 217, 0.48);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QScrollArea#panelScroll,
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QScrollArea#panelScroll > QWidget > QWidget {{
+    background: transparent;
+    border: none;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton {{
+    min-height: 22px;
+    padding: 5px 12px;
+    border-radius: 9px;
+    font-size: 11.5px;
+    font-weight: 620;
+    color: #261E21;
+    background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+        stop:0 rgba(255, 255, 255, 0.96), stop:1 rgba(250, 245, 242, 0.84));
+    border: 1px solid rgba(122, 2, 25, 0.28);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton:hover {{
+    background: rgba(255, 255, 255, 1.0);
+    border-color: rgba(122, 2, 25, 0.56);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton:pressed {{
+    background: rgba(242, 228, 224, 0.96);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton:focus {{
+    border: 2px solid {GLASS.maroon};
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton:disabled {{
+    color: rgba(56, 46, 48, 0.45);
+    background: rgba(255, 255, 255, 0.45);
+    border: 1px dashed rgba(122, 2, 25, 0.22);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton#accent {{
+    color: #fff9eb;
+    font-weight: 720;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 {GLASS.maroon}, stop:1 {GLASS.maroon_dark});
+    border: 1px solid rgba(76, 0, 16, 0.82);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton#accent:hover {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #940422, stop:1 #5d0013);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton#accent:focus {{
+    border: 2px solid {GLASS.gold};
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton#accent:disabled {{
+    color: rgba(255, 255, 255, 0.70);
+    background: rgba(122, 2, 25, 0.36);
+    border: 1px solid rgba(122, 2, 25, 0.26);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton#stopAction:enabled {{
+    color: #ffffff;
+    font-weight: 740;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #c62828, stop:1 #8e1518);
+    border: 1px solid #7f1d1d;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton#stopAction:hover:enabled {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+        stop:0 #dc2626, stop:1 #991b1b);
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton#stopAction:focus:enabled {{
+    border: 2px solid {GLASS.gold};
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPushButton#stopAction:disabled {{
+    color: rgba(127, 29, 29, 0.62);
+    background: rgba(254, 226, 226, 0.50);
+    border: 1px dashed rgba(185, 28, 28, 0.36);
+    font-weight: 640;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QCheckBox {{
+    color: #261E21;
+    font-weight: 600;
+    spacing: 7px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QCheckBox::indicator {{
+    width: 15px;
+    height: 15px;
+    background: #ffffff;
+    border: 1.5px solid rgba(122, 2, 25, 0.55);
+    border-radius: 4px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QCheckBox::indicator:checked {{
+    background: {GLASS.maroon};
+    border: 1.5px solid {GLASS.maroon_dark};
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QCheckBox:focus {{
+    color: {GLASS.maroon_dark};
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QTableWidget#portTable {{
+    background: rgba(255, 255, 255, 0.94);
+    alternate-background-color: rgba(250, 245, 241, 0.88);
+    border: 1px solid rgba(122, 2, 25, 0.18);
+    border-radius: 11px;
+    gridline-color: rgba(122, 2, 25, 0.10);
+    selection-background-color: rgba(253, 181, 21, 0.50);
+    selection-color: #261E21;
+    font-size: 11px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QTableWidget#portTable::item {{
+    padding: 4px 6px;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QTableWidget#portTable QHeaderView::section {{
+    background: #f6eeeb;
+    border: none;
+    border-right: 1px solid rgba(122, 2, 25, 0.12);
+    border-bottom: 1.5px solid rgba(122, 2, 25, 0.24);
+    padding: 6px 7px;
+    color: {GLASS.maroon_dark};
+    font-size: 10.5px;
+    font-weight: 720;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPlainTextEdit#detailsConsole {{
+    background: rgba(255, 255, 255, 0.94);
+    color: #261E21;
+    border-radius: 11px;
+    border: 1px solid rgba(122, 2, 25, 0.18);
+    padding: 7px 10px;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 10.5px;
+    selection-background-color: rgba(122, 2, 25, 0.20);
+    selection-color: #261E21;
+}}
+QMainWindow#comPortMapperWindow QWidget#glassBackdrop QPlainTextEdit#console {{
+    background: #251a1e;
+    color: #fff3d1;
+    border-radius: 11px;
+    border: 1px solid rgba(253, 181, 21, 0.34);
+    padding: 6px 8px;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 10px;
+    selection-background-color: {GLASS.maroon};
+    selection-color: #ffffff;
+}}
+QMainWindow#comPortMapperWindow QStatusBar {{
+    background: rgba(255, 252, 250, 0.92);
+    border-top: 1px solid rgba(122, 2, 25, 0.16);
+    color: #4f4144;
+    font-size: 11px;
+    padding: 2px 10px;
+}}
+"""
 
 
 class SweepWorker(QtCore.QObject):
@@ -66,11 +417,15 @@ class MainWindow(QtWidgets.QMainWindow):
         "Protocol",
         "Notes",
     ]
+    _DEFAULT_WINDOW_SIZE = (1280, 800)
 
     def __init__(self) -> None:
         super().__init__()
+        self.setObjectName("comPortMapperWindow")
         self.setWindowTitle("RapidPy COM Port Mapper")
-        self.resize(1320, 760)
+        self.setAccessibleName("RapidPy COM Port Mapper")
+        self.setMinimumSize(960, 620)
+        self.resize(*self._DEFAULT_WINDOW_SIZE)
         self._worker_thread: QtCore.QThread | None = None
         self._worker: SweepWorker | None = None
         self._results_by_port: dict[str, PortProbeResult] = {}
@@ -78,141 +433,395 @@ class MainWindow(QtWidgets.QMainWindow):
         self._apply_module_style_overrides()
         self._wire_events()
         self._update_probe_capabilities()
+        self._refresh_summary_metrics()
         QtCore.QTimer.singleShot(150, self.start_sweep)
 
+    def _fit_to_screen(self, screen: QtGui.QScreen | None = None) -> None:
+        target_screen = screen or self.screen() or QtWidgets.QApplication.primaryScreen()
+        if target_screen is None:
+            return
+        area = target_screen.availableGeometry()
+        width, height = workspace_window_size(
+            area,
+            (self.width(), self.height()),
+            (min(960, area.width()), min(620, area.height())),
+        )
+        self.setMinimumSize(min(960, area.width()), min(620, area.height()))
+        self.setMaximumSize(area.width(), area.height())
+        if not (self.isMaximized() or self.isFullScreen()):
+            self.resize(width, height)
+
+    @staticmethod
+    def _make_card_header(
+        eyebrow: str,
+        title: str,
+        trailing: QtWidgets.QWidget | None = None,
+    ) -> QtWidgets.QHBoxLayout:
+        row = QtWidgets.QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        text_col = QtWidgets.QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(1)
+        eyebrow_lbl = QtWidgets.QLabel(eyebrow)
+        eyebrow_lbl.setObjectName("sectionEyebrow")
+        title_lbl = QtWidgets.QLabel(title)
+        title_lbl.setObjectName("cardTitle")
+        text_col.addWidget(eyebrow_lbl)
+        text_col.addWidget(title_lbl)
+        row.addLayout(text_col, stretch=1)
+        if trailing is not None:
+            row.addWidget(trailing, 0, QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter)
+        return row
+
+    @staticmethod
+    def _make_metric_tile(
+        key: str,
+        initial_value: str,
+        subtext: str,
+        *,
+        accent: str = "",
+        emphasis: str = "",
+    ) -> tuple[QtWidgets.QFrame, QtWidgets.QLabel, QtWidgets.QLabel]:
+        tile = QtWidgets.QFrame()
+        tile.setObjectName("metricTile")
+        if accent:
+            tile.setProperty("accent", accent)
+        layout = QtWidgets.QVBoxLayout(tile)
+        layout.setContentsMargins(10, 5, 10, 5)
+        layout.setSpacing(0)
+        key_lbl = QtWidgets.QLabel(key)
+        key_lbl.setObjectName("metricKey")
+        val_lbl = QtWidgets.QLabel(initial_value)
+        val_lbl.setObjectName("metricValue")
+        if emphasis:
+            val_lbl.setProperty("emphasis", emphasis)
+        sub_lbl = QtWidgets.QLabel(subtext)
+        sub_lbl.setObjectName("metricSub")
+        layout.addWidget(key_lbl)
+        layout.addWidget(val_lbl)
+        layout.addWidget(sub_lbl)
+        return tile, val_lbl, sub_lbl
+
     def _build_ui(self) -> None:
-        root = QtWidgets.QWidget(self)
-        self.setCentralWidget(root)
+        workspace = QtWidgets.QWidget(self)
+        workspace_layout = QtWidgets.QVBoxLayout(workspace)
+        workspace_layout.setContentsMargins(0, 0, 0, 0)
+        workspace_layout.setSpacing(8)
 
-        layout = QtWidgets.QHBoxLayout(root)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(14)
+        self._header = install_glass_shell(
+            self,
+            workspace,
+            title="COM Port Mapper",
+            subtitle="Sweep RAPID serial devices, identify likely instrument roles, and verify ADwin board liveness",
+            badge="SERIAL MAPPER",
+            margins=10,
+        )
+        icon = load_app_icon(_ICON_NAME, _ASSETS_DIR)
+        if not icon.isNull():
+            brand_mark = QtWidgets.QLabel(self._header)
+            brand_mark.setObjectName("brandMark")
+            brand_mark.setPixmap(icon.pixmap(36, 36))
+            brand_mark.setFixedSize(38, 38)
+            brand_mark.setAccessibleName("COM Port Mapper icon")
+            header_layout = self._header.layout()
+            if isinstance(header_layout, QtWidgets.QHBoxLayout):
+                header_layout.insertWidget(0, brand_mark)
 
-        left_card = QtWidgets.QFrame()
-        left_card.setObjectName("card")
-        left_card.setMinimumWidth(360)
-        left = QtWidgets.QVBoxLayout(left_card)
-        left.setContentsMargins(18, 18, 18, 18)
-        left.setSpacing(12)
+        # Always-visible primary Sweep & STOP controls in the top header
+        self.sweep_btn = QtWidgets.QPushButton("Sweep Ports")
+        self.sweep_btn.setObjectName("accent")
+        self.sweep_btn.setAccessibleName("Sweep COM ports")
+        self.sweep_btn.setToolTip("Scan all visible Windows COM ports and probe known RAPID protocols.")
 
-        title = QtWidgets.QLabel("COM Port Mapper")
-        title.setObjectName("title")
-        subtitle = QtWidgets.QLabel("Sweep RAPID serial devices and identify likely roles before launching subsystem apps.")
-        subtitle.setObjectName("subtitle")
-        subtitle.setWordWrap(True)
-        left.addWidget(title)
-        left.addWidget(subtitle)
+        self.stop_btn = QtWidgets.QPushButton("Stop")
+        self.stop_btn.setObjectName("stopAction")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.setAccessibleName("Stop COM port sweep")
+        self.stop_btn.setToolTip("Abort the active COM port sweep after the current probe finishes.")
 
-        self.enhanced_only = QtWidgets.QCheckBox("Probe only enhanced / PCI serial adapters (skips USB gaussmeter search)")
+        self._header.trailing.addWidget(self.sweep_btn)
+        self._header.trailing.addWidget(self.stop_btn)
+
+        # Top live summary telemetry strip (most important live overview at top)
+        summary_strip = QtWidgets.QFrame()
+        summary_strip.setObjectName("summaryStrip")
+        summary_layout = QtWidgets.QHBoxLayout(summary_strip)
+        summary_layout.setContentsMargins(8, 6, 8, 6)
+        summary_layout.setSpacing(8)
+
+        ports_tile, self._metric_ports_val, self._metric_ports_sub = self._make_metric_tile(
+            "PORTS LISTED", "0", "Windows COM adapters", accent="teal"
+        )
+        matched_tile, self._metric_matched_val, self._metric_matched_sub = self._make_metric_tile(
+            "HIGH-CONFIDENCE MATCHES", "0", "Verified RAPID protocols", accent="maroon", emphasis="maroon"
+        )
+        blocked_tile, self._metric_blocked_val, self._metric_blocked_sub = self._make_metric_tile(
+            "BUSY / BLOCKED PORTS", "0", "Open in another process", accent="danger"
+        )
+        adwin_tile, self._metric_adwin_val, self._metric_adwin_sub = self._make_metric_tile(
+            "ADWIN BOARD", "Not checked", "Click Check ADwin Board", accent="gold"
+        )
+        for tile in (ports_tile, matched_tile, blocked_tile, adwin_tile):
+            summary_layout.addWidget(tile, stretch=1)
+        apply_glass_shadow(summary_strip, blur=20, offset_y=4, alpha=24)
+        workspace_layout.addWidget(summary_strip)
+
+        # Main horizontal splitter: primary table/inspector on left-or-right?
+        # Keep controls rail on left (compact, scrollable) and largest live port table on right
+        main_splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
+        main_splitter.setChildrenCollapsible(False)
+        main_splitter.setHandleWidth(8)
+
+        # ---- Left Rail: Grouped Titled Cards ----
+        left_scroll = QtWidgets.QScrollArea()
+        left_scroll.setObjectName("panelScroll")
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        left_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        left_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        left_scroll.setMinimumWidth(332)
+        left_scroll.setMaximumWidth(420)
+
+        left_container = QtWidgets.QWidget()
+        left_container.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Ignored,
+            QtWidgets.QSizePolicy.Policy.Preferred,
+        )
+        left_rail = QtWidgets.QVBoxLayout(left_container)
+        left_rail.setContentsMargins(2, 2, 4, 2)
+        left_rail.setSpacing(6)
+
+        # Card 1: Sweep Scope & Status
+        sweep_card = QtWidgets.QFrame()
+        sweep_card.setObjectName("card")
+        sweep_layout = QtWidgets.QVBoxLayout(sweep_card)
+        sweep_layout.setContentsMargins(12, 9, 12, 9)
+        sweep_layout.setSpacing(6)
+        sweep_layout.addLayout(self._make_card_header("SERIAL SWEEP", "Probe Status & Scope"))
+
+        self.status_label = QtWidgets.QLabel()
+        self.status_label.setObjectName("statusChip")
+        self.status_label.setWordWrap(True)
+        _set_semantic_chip(self.status_label, "Ready", "ready", accessible_name="Sweep status", show_prefix=False)
+        sweep_layout.addWidget(self.status_label)
+
+        self.enhanced_only = QtWidgets.QCheckBox("Probe only enhanced / PCI serial adapters")
         self.enhanced_only.setChecked(False)
-        left.addWidget(self.enhanced_only)
+        self.enhanced_only.setAccessibleName(
+            "Probe only enhanced or PCI serial adapters (skips USB gaussmeter search)"
+        )
+        self.enhanced_only.setToolTip(
+            "Limit active serial probing to PCI/enhanced adapters; USB gaussmeter ports are skipped."
+        )
+        sweep_layout.addWidget(self.enhanced_only)
+
+        filter_hint = QtWidgets.QLabel("When enabled, skips USB gaussmeter search during active probing.")
+        filter_hint.setObjectName("hint")
+        filter_hint.setWordWrap(True)
+        filter_hint.setContentsMargins(22, 0, 0, 0)
+        sweep_layout.addWidget(filter_hint)
 
         self.capability_label = QtWidgets.QLabel()
         self.capability_label.setObjectName("valuePill")
         self.capability_label.setWordWrap(True)
-        left.addWidget(self.capability_label)
-
-        button_row = QtWidgets.QHBoxLayout()
-        self.sweep_btn = QtWidgets.QPushButton("Sweep Ports")
-        self.sweep_btn.setObjectName("accent")
-        self.stop_btn = QtWidgets.QPushButton("Stop")
-        self.stop_btn.setEnabled(False)
-        self.copy_btn = QtWidgets.QPushButton("Copy Selected")
-        button_row.addWidget(self.sweep_btn)
-        button_row.addWidget(self.stop_btn)
-        button_row.addWidget(self.copy_btn)
-        left.addLayout(button_row)
-
-        self.status_label = QtWidgets.QLabel("Ready")
-        self.status_label.setObjectName("valuePill")
-        left.addWidget(self.status_label)
-
-        # ADwin board status
-        adwin_title = QtWidgets.QLabel("ADwin Board")
-        adwin_title.setObjectName("subtitle")
-        left.addWidget(adwin_title)
-
-        self.adwin_status_label = QtWidgets.QLabel("Not checked")
-        self.adwin_status_label.setObjectName("valuePill")
-        self.adwin_status_label.setWordWrap(True)
-        left.addWidget(self.adwin_status_label)
-
-        btn_check_adwin = QtWidgets.QPushButton("Check ADwin Board")
-        btn_check_adwin.clicked.connect(self._check_adwin)
-        left.addWidget(btn_check_adwin)
+        self.capability_label.setAccessibleName("Gaussmeter probe capability")
+        sweep_layout.addWidget(self.capability_label)
 
         note = QtWidgets.QLabel(
             "High-confidence auto-identification covers motor controllers, SQUID, and gaussmeter ports when the "
             "legacy gm0.dll driver is available. VB6 COM-role defaults are still used internally as a weak hint "
             "for no-match cases, but they are not shown as a primary mapping in the UI."
         )
+        note.setObjectName("scopeNote")
         note.setWordWrap(True)
-        left.addWidget(note)
+        sweep_layout.addWidget(note)
+        apply_glass_shadow(sweep_card, blur=24, offset_y=6, alpha=26)
+        left_rail.addWidget(sweep_card)
 
-        console_title = QtWidgets.QLabel("Console")
-        console_title.setObjectName("subtitle")
-        left.addWidget(console_title)
+        # Card 2: ADwin Board Diagnostics
+        adwin_card = QtWidgets.QFrame()
+        adwin_card.setObjectName("card")
+        adwin_layout = QtWidgets.QVBoxLayout(adwin_card)
+        adwin_layout.setContentsMargins(12, 9, 12, 9)
+        adwin_layout.setSpacing(6)
+
+        self._check_adwin_btn = QtWidgets.QPushButton("Check ADwin Board")
+        self._check_adwin_btn.setAccessibleName("Check ADwin Board")
+        self._check_adwin_btn.setToolTip("Check adwin64/32 DLL presence, BTL firmware folder, and board Test_Version.")
+        self._check_adwin_btn.clicked.connect(self._check_adwin)
+        adwin_layout.addLayout(
+            self._make_card_header("AF / ADWIN HARDWARE", "ADwin Board", self._check_adwin_btn)
+        )
+
+        self.adwin_status_label = QtWidgets.QLabel()
+        self.adwin_status_label.setObjectName("valuePill")
+        self.adwin_status_label.setWordWrap(True)
+        _set_semantic_chip(
+            self.adwin_status_label,
+            "Not checked",
+            "neutral",
+            accessible_name="ADwin board status",
+            show_prefix=False,
+        )
+        adwin_layout.addWidget(self.adwin_status_label)
+        apply_glass_shadow(adwin_card, blur=24, offset_y=6, alpha=26)
+        left_rail.addWidget(adwin_card)
+
+        # Card 3: Probe Console
+        console_card = QtWidgets.QFrame()
+        console_card.setObjectName("card")
+        console_layout = QtWidgets.QVBoxLayout(console_card)
+        console_layout.setContentsMargins(12, 9, 12, 9)
+        console_layout.setSpacing(6)
+        console_layout.addLayout(self._make_card_header("ACTIVITY LOG", "Probe Console"))
 
         self.console = QtWidgets.QPlainTextEdit()
         self.console.setObjectName("console")
         self.console.setReadOnly(True)
-        left.addWidget(self.console, stretch=1)
+        self.console.setMinimumHeight(96)
+        self.console.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Expanding,
+            QtWidgets.QSizePolicy.Policy.Ignored,
+        )
+        self.console.setAccessibleName("COM port probe console log")
+        self.console.setPlaceholderText("Sweep progress and matched device summaries appear here.")
+        console_layout.addWidget(self.console, stretch=1)
+        apply_glass_shadow(console_card, blur=24, offset_y=6, alpha=26)
+        left_rail.addWidget(console_card, stretch=1)
 
-        right_card = QtWidgets.QFrame()
-        right_card.setObjectName("card")
-        right = QtWidgets.QVBoxLayout(right_card)
-        right.setContentsMargins(14, 14, 14, 14)
-        right.setSpacing(10)
+        left_scroll.setWidget(left_container)
+        main_splitter.addWidget(left_scroll)
+
+        # ---- Right Main Area: Live Port Table (Largest) + Selected Port Inspector ----
+        right_splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        right_splitter.setChildrenCollapsible(False)
+        right_splitter.setHandleWidth(8)
+
+        table_card = QtWidgets.QFrame()
+        table_card.setObjectName("liveHeroCard")
+        table_layout = QtWidgets.QVBoxLayout(table_card)
+        table_layout.setContentsMargins(14, 12, 14, 12)
+        table_layout.setSpacing(9)
+
+        table_actions = QtWidgets.QWidget()
+        table_actions_row = QtWidgets.QHBoxLayout(table_actions)
+        table_actions_row.setContentsMargins(0, 0, 0, 0)
+        table_actions_row.setSpacing(8)
+        self._table_count_pill = QtWidgets.QLabel("0 ports")
+        self._table_count_pill.setObjectName("metaPill")
+        self.copy_btn = QtWidgets.QPushButton("Copy Selected")
+        self.copy_btn.setAccessibleName("Copy selected port details as JSON")
+        self.copy_btn.setToolTip("Copy the selected port's full probe metadata as JSON to the clipboard.")
+        table_actions_row.addWidget(self._table_count_pill)
+        table_actions_row.addWidget(self.copy_btn)
+
+        table_layout.addLayout(
+            self._make_card_header("LIVE PROBE RESULTS", "Detected Serial Ports", table_actions)
+        )
 
         self.table = QtWidgets.QTableWidget(0, len(self.COLUMN_HEADERS))
+        self.table.setObjectName("portTable")
+        self.table.setAccessibleName("Detected serial ports table")
         self.table.setHorizontalHeaderLabels(self.COLUMN_HEADERS)
         self.table.setAlternatingRowColors(True)
-        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QtWidgets.QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(1, QtWidgets.QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(3, QtWidgets.QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(4, QtWidgets.QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(5, QtWidgets.QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(6, QtWidgets.QHeaderView.ResizeToContents)
-        right.addWidget(self.table, stretch=1)
+        self.table.verticalHeader().setDefaultSectionSize(30)
 
-        details_title = QtWidgets.QLabel("Selected Port Details")
-        details_title.setObjectName("subtitle")
-        right.addWidget(details_title)
+        header = self.table.horizontalHeader()
+        header.setStretchLastSection(True)
+        header.setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(3, QtWidgets.QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(4, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(5, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(6, QtWidgets.QHeaderView.ResizeMode.ResizeToContents)
+        table_layout.addWidget(self.table, stretch=1)
+        apply_glass_shadow(table_card, blur=26, offset_y=6, alpha=28)
+        right_splitter.addWidget(table_card)
+
+        details_card = QtWidgets.QFrame()
+        details_card.setObjectName("card")
+        details_layout = QtWidgets.QVBoxLayout(details_card)
+        details_layout.setContentsMargins(14, 11, 14, 11)
+        details_layout.setSpacing(7)
+        details_hint = QtWidgets.QLabel("Select a port row above to inspect HWID, location, and raw response")
+        details_hint.setObjectName("hint")
+        details_hint.setWordWrap(True)
+        details_layout.addLayout(
+            self._make_card_header("PORT INSPECTOR", "Selected Port Details", details_hint)
+        )
 
         self.details = QtWidgets.QPlainTextEdit()
         self.details.setObjectName("detailsConsole")
         self.details.setReadOnly(True)
-        self.details.setMaximumHeight(170)
-        right.addWidget(self.details)
+        self.details.setMinimumHeight(145)
+        self.details.setAccessibleName("Selected port details")
+        self.details.setPlaceholderText("No port selected. Click any row in Detected Serial Ports to inspect full metadata.")
+        details_layout.addWidget(self.details, stretch=1)
+        apply_glass_shadow(details_card, blur=24, offset_y=6, alpha=26)
+        right_splitter.addWidget(details_card)
 
-        layout.addWidget(left_card)
-        layout.addWidget(right_card, stretch=1)
+        right_splitter.setStretchFactor(0, 5)
+        right_splitter.setStretchFactor(1, 3)
+        right_splitter.setSizes([355, 245])
 
-        apply_card_shadow(left_card)
-        apply_card_shadow(right_card)
+        main_splitter.addWidget(right_splitter)
+        main_splitter.setStretchFactor(0, 0)
+        main_splitter.setStretchFactor(1, 1)
+        main_splitter.setSizes([356, 896])
+
+        workspace_layout.addWidget(main_splitter, stretch=1)
+
+        # Status bar
+        status_bar = self.statusBar()
+        status_bar.setSizeGripEnabled(True)
+        status_bar.showMessage("Ready — Sweep COM ports to map RAPID serial devices before launching subsystem apps.")
+
+        # Preserve the control tab order across the new panels.
+        self.setTabOrder(self.enhanced_only, self.sweep_btn)
+        self.setTabOrder(self.sweep_btn, self.stop_btn)
+        self.setTabOrder(self.stop_btn, self.copy_btn)
+        self.setTabOrder(self.copy_btn, self._check_adwin_btn)
+        self.setTabOrder(self._check_adwin_btn, self.console)
+        self.setTabOrder(self.console, self.table)
+        self.setTabOrder(self.table, self.details)
+        self.enhanced_only.setFocus()
+
+        # Initial header semantic status chip
+        _set_semantic_chip(self._header.status_chip, "Idle", "ready", accessible_name="COM Port Mapper status")
 
     def _apply_module_style_overrides(self) -> None:
-        self.setStyleSheet(
-            self.styleSheet()
-            + """
-            QPlainTextEdit#console,
-            QPlainTextEdit#detailsConsole {
-                background: rgba(255, 255, 255, 0.94);
-                color: #2f2827;
-                border-radius: 16px;
-                border: 1px solid rgba(122, 2, 25, 0.16);
-                padding: 8px;
-                selection-background-color: rgba(122, 2, 25, 0.18);
-                selection-color: #2f2827;
-            }
-            """
+        self.setStyleSheet(self.styleSheet() + COM_PORT_MAPPER_QSS)
+
+    def _refresh_summary_metrics(self) -> None:
+        total = len(self._results_by_port)
+        high_confidence = sum(1 for result in self._results_by_port.values() if result.confidence == "High")
+        blocked = sum(1 for result in self._results_by_port.values() if result.confidence == "Blocked")
+        hints = sum(1 for result in self._results_by_port.values() if result.confidence == "Hint")
+
+        self._metric_ports_val.setText(str(total))
+        self._metric_ports_sub.setText(
+            f"{hints} legacy hint(s)" if hints else "Windows COM adapters"
         )
+        self._metric_matched_val.setText(str(high_confidence))
+        self._metric_matched_sub.setText(
+            "Verified RAPID protocols" if high_confidence else "No verified matches yet"
+        )
+        self._metric_blocked_val.setText(str(blocked))
+        self._metric_blocked_val.setProperty("emphasis", "danger" if blocked > 0 else "")
+        style = self._metric_blocked_val.style()
+        style.unpolish(self._metric_blocked_val)
+        style.polish(self._metric_blocked_val)
+        self._metric_blocked_sub.setText(
+            "Open in another process" if blocked else "No busy ports in results"
+        )
+        port_word = "port" if total == 1 else "ports"
+        self._table_count_pill.setText(f"{total} {port_word}")
 
     def _check_adwin(self) -> None:
         """Probe ADwin DLL presence, BTL path, and board liveness."""
@@ -223,7 +832,15 @@ class MainWindow(QtWidgets.QMainWindow):
                 _find_adwin_btl_folder,
             )
         except ImportError as exc:
-            self.adwin_status_label.setText(f"Import error: {exc}")
+            _set_semantic_chip(
+                self.adwin_status_label,
+                f"Import error: {exc}",
+                "error",
+                accessible_name="ADwin board status",
+                show_prefix=False,
+            )
+            self._metric_adwin_val.setText("Error")
+            self._metric_adwin_sub.setText("ADwin module import failed")
             return
 
         # 1. DLL check
@@ -237,9 +854,17 @@ class MainWindow(QtWidgets.QMainWindow):
             try:
                 ctypes.WinDLL(dll_name)
                 lines.append(f"✓ DLL: {dll_name} (PATH)")
-            except OSError as e:
+            except OSError:
                 lines.append(f"✗ DLL: {dll_name} not found — install ADwin driver")
-                self.adwin_status_label.setText("\n".join(lines))
+                _set_semantic_chip(
+                    self.adwin_status_label,
+                    "\n".join(lines),
+                    "unavailable",
+                    accessible_name="ADwin board status",
+                    show_prefix=False,
+                )
+                self._metric_adwin_val.setText("No DLL")
+                self._metric_adwin_sub.setText(f"{dll_name} not installed")
                 return
 
         # 2. BTL path
@@ -250,19 +875,42 @@ class MainWindow(QtWidgets.QMainWindow):
             lines.append("✗ BTL: auto-detect failed — set path manually in ADwin app")
 
         # 3. Board liveness (Test_Version)
+        level = "error"
+        metric_val = "Error"
+        metric_sub = "Board check failed"
         try:
             ctrl = AdwinAFController(AdwinBoardConfig())
             ver = ctrl.test_version()
             if ver == 0:
                 lines.append("● Board: connected but not booted (Test_Version = 0)")
+                level = "warning"
+                metric_val = "Not booted"
+                metric_sub = "USB connected · Test_Version = 0"
             else:
                 lines.append(f"✓ Board: live (Test_Version = {ver})")
+                level = "ready" if btl_folder else "warning"
+                metric_val = f"Live (v{ver})"
+                metric_sub = "ADwin responding to Test_Version"
         except AdwinError as exc:
             lines.append(f"✗ Board: {exc}")
+            level = "error"
+            metric_val = "Unavailable"
+            metric_sub = "Board did not respond"
         except Exception as exc:
             lines.append(f"✗ Board: unexpected error — {exc}")
+            level = "error"
+            metric_val = "Error"
+            metric_sub = "Unexpected board error"
 
-        self.adwin_status_label.setText("\n".join(lines))
+        _set_semantic_chip(
+            self.adwin_status_label,
+            "\n".join(lines),
+            level,
+            accessible_name="ADwin board status",
+            show_prefix=False,
+        )
+        self._metric_adwin_val.setText(metric_val)
+        self._metric_adwin_sub.setText(metric_sub)
 
     def _wire_events(self) -> None:
         self.sweep_btn.clicked.connect(self.start_sweep)
@@ -278,8 +926,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.table.setRowCount(0)
         self.details.clear()
         self.console.clear()
+        self._refresh_summary_metrics()
         self._update_probe_capabilities()
-        self._set_status("Scanning COM ports...")
+        self._set_status("Scanning COM ports...", level="active")
         self.sweep_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
 
@@ -299,7 +948,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._worker is None:
             return
         self._worker.stop()
-        self._set_status("Stopping sweep...")
+        self._set_status("Stopping sweep...", level="warning")
         self.console.appendPlainText("Stop requested. Finishing the current probe step.")
 
     def copy_selected(self) -> None:
@@ -331,39 +980,92 @@ class MainWindow(QtWidgets.QMainWindow):
             result.protocol or "-",
             result.notes or "-",
         ]
+        mono_font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
+        bold_font = QtGui.QFont(self.font())
+        bold_font.setBold(True)
         for column, value in enumerate(values):
             item = QtWidgets.QTableWidgetItem(value)
             if column in (0, 3, 4, 5):
-                item.setTextAlignment(QtCore.Qt.AlignCenter)
+                item.setTextAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+            if column == 0:
+                item.setFont(mono_font)
+            elif column in (3, 4) and result.confidence in ("High", "Blocked"):
+                item.setFont(bold_font)
             self.table.setItem(row, column, item)
         if result.confidence == "High":
             for column in range(len(values)):
-                self.table.item(row, column).setBackground(QtGui.QColor(255, 247, 211))
+                self.table.item(row, column).setBackground(QtGui.QColor(254, 249, 224))
+                if column in (0, 3, 4):
+                    self.table.item(row, column).setForeground(QtGui.QColor("#4C0010"))
         elif result.confidence == "Blocked":
             for column in range(len(values)):
-                self.table.item(row, column).setBackground(QtGui.QColor(255, 231, 231))
+                self.table.item(row, column).setBackground(QtGui.QColor(254, 229, 229))
+                if column in (0, 3, 4):
+                    self.table.item(row, column).setForeground(QtGui.QColor("#7f1d1d"))
 
         summary = f"{result.port}: {result.detected_device}"
         if result.protocol:
             summary += f" [{result.protocol}]"
         self.console.appendPlainText(summary)
+        self._refresh_summary_metrics()
 
     def _log_progress(self, message: str) -> None:
-        self._set_status(message)
+        self._set_status(message, level="active")
 
     def _finish_sweep(self) -> None:
         self.sweep_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         high_confidence = sum(1 for result in self._results_by_port.values() if result.confidence == "High")
-        self._set_status(f"Sweep complete. {high_confidence} high-confidence match(es).")
+        blocked = sum(1 for result in self._results_by_port.values() if result.confidence == "Blocked")
+        level = "warning" if blocked > 0 else "ready"
+        self._set_status(f"Sweep complete. {high_confidence} high-confidence match(es).", level=level)
         self.console.appendPlainText(self.status_label.text())
+        self._refresh_summary_metrics()
 
     def _clear_worker_refs(self) -> None:
         self._worker = None
         self._worker_thread = None
 
-    def _set_status(self, message: str) -> None:
-        self.status_label.setText(message)
+    def _set_status(self, message: str, level: str | None = None) -> None:
+        resolved = level
+        if resolved is None:
+            lower = message.lower()
+            if "scanning" in lower:
+                resolved = "active"
+            elif "stopping" in lower or "blocked" in lower:
+                resolved = "warning"
+            elif "error" in lower or "failed" in lower:
+                resolved = "error"
+            else:
+                resolved = "ready"
+        _set_semantic_chip(
+            self.status_label,
+            message,
+            resolved,
+            accessible_name="Sweep status",
+            show_prefix=False,
+        )
+
+        high_confidence = sum(1 for r in self._results_by_port.values() if r.confidence == "High")
+        blocked = sum(1 for r in self._results_by_port.values() if r.confidence == "Blocked")
+        if resolved == "active":
+            header_text = "Scanning"
+        elif "stopping" in message.lower():
+            header_text = "Stopping sweep..."
+        elif "sweep complete" in message.lower():
+            if blocked > 0:
+                header_text = f"{high_confidence} matched · {blocked} busy"
+            else:
+                header_text = f"{high_confidence} matched"
+        else:
+            header_text = message
+        _set_semantic_chip(
+            self._header.status_chip,
+            header_text,
+            resolved,
+            accessible_name="COM Port Mapper status",
+        )
+        self.statusBar().showMessage(self.status_label.text())
 
     def _update_details(self) -> None:
         selected = self.table.selectionModel().selectedRows()
@@ -395,17 +1097,25 @@ class MainWindow(QtWidgets.QMainWindow):
         available, detail = gaussmeter_driver_status()
         if available:
             message = f"Gaussmeter probing enabled via {detail}."
+            level = "warning" if self.enhanced_only.isChecked() else "ready"
         else:
             message = f"Gaussmeter probing unavailable: {detail}."
+            level = "unavailable"
         if self.enhanced_only.isChecked():
             message += " PCI-only filter is on, so USB gaussmeter ports will be skipped."
-        self.capability_label.setText(message)
+        _set_semantic_chip(
+            self.capability_label,
+            message,
+            level,
+            accessible_name="Gaussmeter probe capability",
+            show_prefix=False,
+        )
 
 
 def main() -> int:
     app = QtWidgets.QApplication(sys.argv)
     apply_window_bounds_guard(app)
-    apply_liquid_glass_theme(app)
+    apply_glassmorphism_theme(app)
     assets_dir = Path(__file__).resolve().parent.parent / "assets"
     set_app_icon(app, "com_port_mapper_icon.png", assets_dir)
     window = MainWindow()
