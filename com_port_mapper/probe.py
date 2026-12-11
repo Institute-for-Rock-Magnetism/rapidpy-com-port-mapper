@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 import re
 import time
@@ -8,9 +9,9 @@ from typing import Callable, Iterable, Sequence
 import serial
 from serial.tools import list_ports
 
-from rapidpy_common.bartington import probe_ms2
-from rapidpy_common.gaussmeter import probe_gaussmeter_port
+from rapidpy_common.gaussmeter import GaussmeterReleaseError, probe_gaussmeter_port
 from rapidpy_common.hardware import HardwareError, MotorSerialClient
+from susceptibility_meter.port_probe import DiagnosticReleaseError, probe_ms2
 
 
 FLOAT_RE = re.compile(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?")
@@ -123,10 +124,12 @@ def probe_port(info: list_ports.ListPortInfo, *, enhanced_only: bool) -> PortPro
     return result
 
 
-def test_ms2_port(port: PortProbeResult) -> PortProbeResult:
+def test_ms2_port(port: PortProbeResult, *, stop_requested=lambda: False) -> PortProbeResult:
     """Test a port explicitly selected by the operator."""
     try:
-        reply = probe_ms2(port.port)
+        reply = probe_ms2(port.port, stop_requested=stop_requested)
+    except DiagnosticReleaseError as exc:
+        raise ProbeReleaseError(port.port, exc.retry) from exc
     except OSError as exc:
         return replace(
             port, detected_device="MS2 test blocked", confidence="Blocked",
@@ -143,6 +146,30 @@ def test_ms2_port(port: PortProbeResult) -> PortProbeResult:
         notes="The meter returned a signed four-digit reading in response to the measure command.",
         raw_response=repr(reply.reply),
     )
+
+
+class ProbeReleaseError(RuntimeError):
+    def __init__(self, port, retry):
+        super().__init__(f"Could not close the probe connection on {port}.")
+        self.retry = retry
+
+
+@contextmanager
+def _probe_serial(**settings):
+    transport = serial.Serial(**settings)
+
+    def close():
+        transport.close()
+        if transport.is_open:
+            raise RuntimeError("The serial port is still open.")
+
+    try:
+        yield transport
+    finally:
+        try:
+            close()
+        except Exception as exc:
+            raise ProbeReleaseError(settings["port"], close) from exc
 
 
 def classify_adapter(info: list_ports.ListPortInfo) -> str:
@@ -193,7 +220,7 @@ def _port_sort_key(port_name: str) -> tuple[int, str]:
 
 def _probe_motor_controller(port: str) -> ProtocolMatch | None:
     try:
-        with serial.Serial(
+        with _probe_serial(
             port=port,
             baudrate=57600,
             bytesize=serial.EIGHTBITS,
@@ -252,7 +279,7 @@ def _probe_motor_controller(port: str) -> ProtocolMatch | None:
 
 def _probe_squid(port: str) -> ProtocolMatch | None:
     try:
-        with serial.Serial(
+        with _probe_serial(
             port=port,
             baudrate=1200,
             bytesize=serial.EIGHTBITS,
@@ -286,11 +313,14 @@ def _probe_squid(port: str) -> ProtocolMatch | None:
 
 
 def _probe_gaussmeter(port: str) -> ProtocolMatch | None:
-    reading = probe_gaussmeter_port(
-        port,
-        connect_timeout_s=2.5,
-        sample_timeout_s=1.0,
-    )
+    try:
+        reading = probe_gaussmeter_port(
+            port,
+            connect_timeout_s=2.5,
+            sample_timeout_s=1.0,
+        )
+    except GaussmeterReleaseError as exc:
+        raise ProbeReleaseError(port, exc.retry) from exc
     if reading is None:
         return None
 

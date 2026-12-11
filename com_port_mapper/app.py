@@ -15,7 +15,10 @@ def _bootstrap_common_imports() -> None:
 
 
 _bootstrap_common_imports()
-from rapidpy_common.gaussmeter import gaussmeter_driver_status  # noqa: E402
+from rapidpy_common.gaussmeter import find_gm0_dll, find_usb5100_dll, find_usb5100_helper
+from rapidpy_common.hardware_safety import HardwareSafetyError, HardwareSafetyStore, default_safety_path
+from rapidpy_common.safety_ui import LifecycleRunner, SafetyBanner, ask_close_unverified
+from rapidpy_common.startup_closeout import describe_pending
 from rapidpy_common.glass import (  # noqa: E402
     GLASS,
     apply_glass_shadow,
@@ -29,7 +32,7 @@ from rapidpy_common.ui import (  # noqa: E402
     workspace_window_size,
 )
 
-from .probe import PortProbeResult, sweep_ports, test_ms2_port  # noqa: E402
+from .probe import PortProbeResult, ProbeReleaseError, sweep_ports, test_ms2_port  # noqa: E402
 
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
@@ -381,26 +384,38 @@ class SweepWorker(QtCore.QObject):
     result_ready = QtCore.Signal(object)
     progress = QtCore.Signal(str)
     finished = QtCore.Signal()
+    failed = QtCore.Signal(object)
 
-    def __init__(self, *, enhanced_only: bool, ms2_port: PortProbeResult | None = None) -> None:
+    def __init__(self, *, enhanced_only: bool, store, ms2_port: PortProbeResult | None = None) -> None:
         super().__init__()
         self._enhanced_only = enhanced_only
         self._ms2_port = ms2_port
+        self._store = store
         self._stop_requested = False
 
     @QtCore.Slot()
     def run(self) -> None:
         try:
-            if self._ms2_port is not None:
-                self.result_ready.emit(test_ms2_port(self._ms2_port))
-            else:
-                results = sweep_ports(
-                    enhanced_only=self._enhanced_only,
-                    progress=self._on_progress,
-                    stop_requested=lambda: self._stop_requested,
-                )
-                for result in results:
-                    self.result_ready.emit(result)
+            with self._store.operation_lease():
+                pending = describe_pending("com_port_mapper", self._store)
+                if pending.kind != "none":
+                    raise RuntimeError(f"Port probes skipped. {pending.message}")
+                if self._stop_requested:
+                    return
+                if self._ms2_port is not None:
+                    result = test_ms2_port(self._ms2_port, stop_requested=lambda: self._stop_requested)
+                    if not self._stop_requested:
+                        self.result_ready.emit(result)
+                else:
+                    results = sweep_ports(
+                        enhanced_only=self._enhanced_only,
+                        progress=self._on_progress,
+                        stop_requested=lambda: self._stop_requested,
+                    )
+                    for result in results:
+                        self.result_ready.emit(result)
+        except Exception as exc:
+            self.failed.emit(exc)
         finally:
             self.finished.emit()
 
@@ -432,13 +447,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self.resize(*self._DEFAULT_WINDOW_SIZE)
         self._worker_thread: QtCore.QThread | None = None
         self._worker: SweepWorker | None = None
+        self._safety_store = HardwareSafetyStore(default_safety_path())
+        self._probe_release_error = None
+        self._worker_failed = False
+        self._probe_stop_requested = False
+        self._closing = False
+        self._release_pending = False
+        self._release_runner = LifecycleRunner(self)
+        self._release_runner.finished.connect(self._probe_release_finished)
         self._results_by_port: dict[str, PortProbeResult] = {}
         self._build_ui()
         self._apply_module_style_overrides()
         self._wire_events()
         self._update_probe_capabilities()
         self._refresh_summary_metrics()
-        QtCore.QTimer.singleShot(150, self.start_sweep)
+        self._startup_sweep = QtCore.QTimer(self, singleShot=True, interval=150)
+        self._startup_sweep.timeout.connect(self.start_sweep)
+        self._startup_sweep.start()
 
     def _fit_to_screen(self, screen: QtGui.QScreen | None = None) -> None:
         target_screen = screen or self.screen() or QtWidgets.QApplication.primaryScreen()
@@ -512,6 +537,9 @@ class MainWindow(QtWidgets.QMainWindow):
         workspace_layout = QtWidgets.QVBoxLayout(workspace)
         workspace_layout.setContentsMargins(0, 0, 0, 0)
         workspace_layout.setSpacing(8)
+        self._safety_banner = SafetyBanner(self)
+        self._safety_banner.label.setWordWrap(True)
+        workspace_layout.addWidget(self._safety_banner)
 
         self._header = install_glass_shell(
             self,
@@ -831,8 +859,19 @@ class MainWindow(QtWidgets.QMainWindow):
         port_word = "port" if total == 1 else "ports"
         self._table_count_pill.setText(f"{total} {port_word}")
 
+    @QtCore.Slot()
     def _check_adwin(self) -> None:
         """Probe ADwin DLL presence, BTL path, and board liveness."""
+        if not self._can_probe():
+            return
+        try:
+            with self._safety_store.operation_lease():
+                if self._can_probe():
+                    self._probe_adwin()
+        except Exception as exc:
+            self._report_probe_error(exc)
+
+    def _probe_adwin(self) -> None:
         lines: list[str] = []
         try:
             from rapidpy_common.adwin_af import (
@@ -928,8 +967,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.table.itemSelectionChanged.connect(self._update_details)
         self.enhanced_only.toggled.connect(self._update_probe_capabilities)
 
+    @QtCore.Slot()
     def start_sweep(self) -> None:
-        if self._worker_thread is not None:
+        if self._worker_thread is not None or not self._can_probe():
             return
         self._results_by_port.clear()
         self.table.setRowCount(0)
@@ -940,37 +980,47 @@ class MainWindow(QtWidgets.QMainWindow):
         self._set_status("Scanning COM ports...", level="active")
         self._start_worker()
 
+    @QtCore.Slot()
     def start_ms2_test(self) -> None:
         rows = self.table.selectionModel().selectedRows()
-        if self._worker_thread is not None or not rows:
+        if self._worker_thread is not None or not rows or not self._can_probe():
             return
         port = self.table.item(rows[0].row(), 0).text()
         self._set_status(f"Testing {port} for MS2 (up to 51 seconds)…")
         self._start_worker(self._results_by_port[port])
 
     def _start_worker(self, ms2_port: PortProbeResult | None = None) -> None:
+        self._worker_failed = False
+        self._probe_stop_requested = False
         self.sweep_btn.setEnabled(False)
         self.ms2_btn.setEnabled(False)
-        self.stop_btn.setEnabled(ms2_port is None)
+        self.stop_btn.setEnabled(True)
 
         self._worker_thread = QtCore.QThread(self)
-        self._worker = SweepWorker(enhanced_only=self.enhanced_only.isChecked(), ms2_port=ms2_port)
+        self._worker = SweepWorker(
+            enhanced_only=self.enhanced_only.isChecked(), store=self._safety_store, ms2_port=ms2_port,
+        )
         self._worker.moveToThread(self._worker_thread)
         self._worker_thread.started.connect(self._worker.run)
         self._worker.result_ready.connect(self._show_ms2_result if ms2_port is not None else self._append_result)
         self._worker.progress.connect(self._log_progress)
+        self._worker.failed.connect(self._report_probe_error)
         if ms2_port is None:
             self._worker.finished.connect(self._finish_sweep)
-        self._worker.finished.connect(self._worker_thread.quit)
-        self._worker_thread.finished.connect(self._worker_thread.deleteLater)
+        self._worker.finished.connect(self._worker_thread.quit, QtCore.Qt.ConnectionType.DirectConnection)
+        self._worker_thread.finished.connect(self._worker.deleteLater)
         self._worker_thread.finished.connect(self._clear_worker_refs)
+        self._worker_thread.finished.connect(self._worker_thread.deleteLater)
         self._worker_thread.start()
 
+    @QtCore.Slot()
     def stop_sweep(self) -> None:
         if self._worker is None:
             return
         self._worker.stop()
-        self._set_status("Stopping sweep...", level="warning")
+        self._probe_stop_requested = True
+        self.stop_btn.setEnabled(False)
+        self._set_status("Stopping port probes…", level="warning")
         self.console.appendPlainText("Stop requested. Finishing the current probe step.")
 
     def copy_selected(self) -> None:
@@ -1051,6 +1101,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _finish_sweep(self) -> None:
         self.sweep_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
+        if self._closing or self._worker_failed or self._probe_stop_requested:
+            return
         high_confidence = sum(1 for result in self._results_by_port.values() if result.confidence == "High")
         blocked = sum(1 for result in self._results_by_port.values() if result.confidence == "Blocked")
         level = "warning" if blocked > 0 else "ready"
@@ -1062,7 +1114,77 @@ class MainWindow(QtWidgets.QMainWindow):
         self._worker = None
         self._worker_thread = None
         self.sweep_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
         self._update_details()
+        if self._closing:
+            self.close()
+        elif self._probe_stop_requested and not self._worker_failed:
+            self._set_status("Port probes stopped.")
+
+    def _can_probe(self) -> bool:
+        pending = describe_pending("com_port_mapper", self._safety_store)
+        self._safety_banner.show_status(pending)
+        if pending.kind != "none":
+            self._set_status(f"Probes skipped. {pending.message}", "warning")
+            return False
+        if self._probe_release_error is not None:
+            self._set_status("Close the previous probe connection before scanning again.", "error")
+            return False
+        return not self._closing
+
+    @QtCore.Slot(object)
+    def _report_probe_error(self, exc) -> None:
+        self._worker_failed = True
+        if isinstance(exc, ProbeReleaseError):
+            self._probe_release_error = exc
+        pending = describe_pending("com_port_mapper", self._safety_store)
+        self._safety_banner.show_status(pending)
+        message = str(exc) if pending.kind == "none" else f"Probes skipped. {pending.message}"
+        if pending.kind == "none" and isinstance(exc, HardwareSafetyError):
+            message = "Probes skipped. The instrument is busy or its safety file could not be checked."
+        self._set_status(message, "error")
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:
+        if self._startup_sweep.isActive():
+            self._startup_sweep.stop()
+        self._closing = True
+        if self._release_pending:
+            event.ignore()
+            return
+        if self._worker_thread is not None:
+            if not self._worker_thread.isFinished():
+                self._worker.stop()
+                self._worker_thread.wait(500)
+            self._set_status("Waiting for the current port probe to finish.", "warning")
+            event.ignore()
+            return
+        problem = self._probe_release_error
+        if problem is not None:
+            self._set_status(str(problem), "error")
+            self._release_pending = True
+            choice = ask_close_unverified(self, str(problem))
+            self._release_pending = False
+            if choice == "retry":
+                self._release_pending = self._release_runner.start(problem.retry)
+                event.ignore()
+                return
+            if choice == "close_anyway":
+                super().closeEvent(event)
+                return
+            self._closing = False
+            event.ignore()
+            return
+        self._set_status("Port probes stopped.")
+        super().closeEvent(event)
+
+    @QtCore.Slot(object)
+    def _probe_release_finished(self, result) -> None:
+        self._release_pending = False
+        if isinstance(result, Exception):
+            self.console.appendPlainText(f"Port release failed. {result}")
+        else:
+            self._probe_release_error = None
+        self.close()
 
     def _set_status(self, message: str, level: str | None = None) -> None:
         resolved = level
@@ -1133,12 +1255,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.details.setPlainText("\n".join(payload))
 
     def _update_probe_capabilities(self) -> None:
-        available, detail = gaussmeter_driver_status()
-        if available:
-            message = f"Gaussmeter probing enabled via {detail}."
+        # The driver's live status check can open the USB gaussmeter. Only
+        # check for the files here and leave device access to the guarded sweep.
+        driver = find_gm0_dll()
+        if driver is None and find_usb5100_helper() is not None:
+            driver = find_usb5100_dll()
+        if driver is not None:
+            message = f"Gaussmeter driver found at {driver}."
             level = "warning" if self.enhanced_only.isChecked() else "ready"
         else:
-            message = f"Gaussmeter probing unavailable: {detail}."
+            message = "Gaussmeter probing unavailable. The driver files were not found."
             level = "unavailable"
         if self.enhanced_only.isChecked():
             message += " PCI-only filter is on, so USB gaussmeter ports will be skipped."
