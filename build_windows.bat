@@ -4,7 +4,9 @@ set "APP_DIR=%~dp0"
 set "REPO_ROOT=%~dp0..\.."
 cd /d "%APP_DIR%"
 set "VENV_PY=%REPO_ROOT%\.venv\Scripts\python.exe"
-if exist "%VENV_PY%" (
+if defined RAPIDPY_BUILD_PYTHON (
+    set "PYTHON_EXE=%RAPIDPY_BUILD_PYTHON%"
+) else if exist "%VENV_PY%" (
     set "PYTHON_EXE=%VENV_PY%"
 ) else (
     set "PYTHON_EXE=python"
@@ -30,4 +32,6 @@ if %errorlevel% neq 0 (
 echo [3/3] Build complete!
 popd
 echo The executable is available at: %REPO_ROOT%\dist\RapidPyCOMMapper.exe
-exit /b 0
+if "%RAPIDPY_SKIP_INSTALL%"=="1" exit /b 0
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%REPO_ROOT%\tools\install_windows_apps.ps1" -App com_port_mapper
+exit /b %errorlevel%

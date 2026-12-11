@@ -29,7 +29,7 @@ from rapidpy_common.ui import (  # noqa: E402
     workspace_window_size,
 )
 
-from .probe import PortProbeResult, sweep_ports  # noqa: E402
+from .probe import PortProbeResult, sweep_ports, test_ms2_port  # noqa: E402
 
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
@@ -382,21 +382,25 @@ class SweepWorker(QtCore.QObject):
     progress = QtCore.Signal(str)
     finished = QtCore.Signal()
 
-    def __init__(self, *, enhanced_only: bool) -> None:
+    def __init__(self, *, enhanced_only: bool, ms2_port: PortProbeResult | None = None) -> None:
         super().__init__()
         self._enhanced_only = enhanced_only
+        self._ms2_port = ms2_port
         self._stop_requested = False
 
     @QtCore.Slot()
     def run(self) -> None:
         try:
-            results = sweep_ports(
-                enhanced_only=self._enhanced_only,
-                progress=self._on_progress,
-                stop_requested=lambda: self._stop_requested,
-            )
-            for result in results:
-                self.result_ready.emit(result)
+            if self._ms2_port is not None:
+                self.result_ready.emit(test_ms2_port(self._ms2_port))
+            else:
+                results = sweep_ports(
+                    enhanced_only=self._enhanced_only,
+                    progress=self._on_progress,
+                    stop_requested=lambda: self._stop_requested,
+                )
+                for result in results:
+                    self.result_ready.emit(result)
         finally:
             self.finished.emit()
 
@@ -630,8 +634,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         note = QtWidgets.QLabel(
             "High-confidence auto-identification covers motor controllers, SQUID, and gaussmeter ports when the "
-            "legacy gm0.dll driver is available. VB6 COM-role defaults are still used internally as a weak hint "
-            "for no-match cases, but they are not shown as a primary mapping in the UI."
+            "legacy gm0.dll driver is available. To confirm a Bartington MS2, select its port and run the MS2 test "
+            "with the meter’s Measure/Zero toggle centered."
         )
         note.setObjectName("scopeNote")
         note.setWordWrap(True)
@@ -713,8 +717,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.copy_btn = QtWidgets.QPushButton("Copy Selected")
         self.copy_btn.setAccessibleName("Copy selected port details as JSON")
         self.copy_btn.setToolTip("Copy the selected port's full probe metadata as JSON to the clipboard.")
+        self.ms2_btn = QtWidgets.QPushButton("Test MS2 on selected port")
+        self.ms2_btn.setEnabled(False)
         table_actions_row.addWidget(self._table_count_pill)
         table_actions_row.addWidget(self.copy_btn)
+        table_actions_row.addWidget(self.ms2_btn)
 
         table_layout.addLayout(
             self._make_card_header("LIVE PROBE RESULTS", "Detected Serial Ports", table_actions)
@@ -789,7 +796,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setTabOrder(self.copy_btn, self._check_adwin_btn)
         self.setTabOrder(self._check_adwin_btn, self.console)
         self.setTabOrder(self.console, self.table)
-        self.setTabOrder(self.table, self.details)
+        self.setTabOrder(self.table, self.ms2_btn)
+        self.setTabOrder(self.ms2_btn, self.details)
         self.enhanced_only.setFocus()
 
         # Initial header semantic status chip
@@ -916,6 +924,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.sweep_btn.clicked.connect(self.start_sweep)
         self.stop_btn.clicked.connect(self.stop_sweep)
         self.copy_btn.clicked.connect(self.copy_selected)
+        self.ms2_btn.clicked.connect(self.start_ms2_test)
         self.table.itemSelectionChanged.connect(self._update_details)
         self.enhanced_only.toggled.connect(self._update_probe_capabilities)
 
@@ -929,16 +938,29 @@ class MainWindow(QtWidgets.QMainWindow):
         self._refresh_summary_metrics()
         self._update_probe_capabilities()
         self._set_status("Scanning COM ports...", level="active")
+        self._start_worker()
+
+    def start_ms2_test(self) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        if self._worker_thread is not None or not rows:
+            return
+        port = self.table.item(rows[0].row(), 0).text()
+        self._set_status(f"Testing {port} for MS2 (up to 51 seconds)…")
+        self._start_worker(self._results_by_port[port])
+
+    def _start_worker(self, ms2_port: PortProbeResult | None = None) -> None:
         self.sweep_btn.setEnabled(False)
-        self.stop_btn.setEnabled(True)
+        self.ms2_btn.setEnabled(False)
+        self.stop_btn.setEnabled(ms2_port is None)
 
         self._worker_thread = QtCore.QThread(self)
-        self._worker = SweepWorker(enhanced_only=self.enhanced_only.isChecked())
+        self._worker = SweepWorker(enhanced_only=self.enhanced_only.isChecked(), ms2_port=ms2_port)
         self._worker.moveToThread(self._worker_thread)
         self._worker_thread.started.connect(self._worker.run)
-        self._worker.result_ready.connect(self._append_result)
+        self._worker.result_ready.connect(self._show_ms2_result if ms2_port is not None else self._append_result)
         self._worker.progress.connect(self._log_progress)
-        self._worker.finished.connect(self._finish_sweep)
+        if ms2_port is None:
+            self._worker.finished.connect(self._finish_sweep)
         self._worker.finished.connect(self._worker_thread.quit)
         self._worker_thread.finished.connect(self._worker_thread.deleteLater)
         self._worker_thread.finished.connect(self._clear_worker_refs)
@@ -969,8 +991,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _append_result(self, result: PortProbeResult) -> None:
         self._results_by_port[result.port] = result
-        row = self.table.rowCount()
-        self.table.insertRow(row)
+        matching_items = self.table.findItems(result.port, QtCore.Qt.MatchFlag.MatchExactly)
+        existing = next((item for item in matching_items if item.column() == 0), None)
+        if existing is None:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+        else:
+            row = existing.row()
         values = [
             result.port,
             result.description or "-",
@@ -1009,6 +1036,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self.console.appendPlainText(summary)
         self._refresh_summary_metrics()
 
+    def _show_ms2_result(self, result: PortProbeResult) -> None:
+        previous = self._results_by_port[result.port]
+        if result.confidence == "High" or previous.confidence != "High":
+            self._append_result(result)
+            self._update_details()
+        else:
+            self.console.appendPlainText(f"{result.port}: {result.notes} {result.raw_response}".strip())
+        self._set_status(f"{result.port}: {result.detected_device}")
+
     def _log_progress(self, message: str) -> None:
         self._set_status(message, level="active")
 
@@ -1025,6 +1061,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def _clear_worker_refs(self) -> None:
         self._worker = None
         self._worker_thread = None
+        self.sweep_btn.setEnabled(True)
+        self._update_details()
 
     def _set_status(self, message: str, level: str | None = None) -> None:
         resolved = level
@@ -1069,6 +1107,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _update_details(self) -> None:
         selected = self.table.selectionModel().selectedRows()
+        self.ms2_btn.setEnabled(self._worker_thread is None and bool(selected))
         if not selected:
             self.details.clear()
             return
