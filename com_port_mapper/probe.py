@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import re
 import time
 from typing import Callable, Iterable, Sequence
@@ -8,6 +8,7 @@ from typing import Callable, Iterable, Sequence
 import serial
 from serial.tools import list_ports
 
+from rapidpy_common.bartington import probe_ms2
 from rapidpy_common.gaussmeter import probe_gaussmeter_port
 from rapidpy_common.hardware import HardwareError, MotorSerialClient
 
@@ -120,6 +121,28 @@ def probe_port(info: list_ports.ListPortInfo, *, enhanced_only: bool) -> PortPro
     else:
         result.notes = "No RAPID protocol match found during the safe probe sweep."
     return result
+
+
+def test_ms2_port(port: PortProbeResult) -> PortProbeResult:
+    """Test a port explicitly selected by the operator."""
+    try:
+        reply = probe_ms2(port.port)
+    except OSError as exc:
+        return replace(
+            port, detected_device="MS2 test blocked", confidence="Blocked",
+            protocol="", notes="Could not run the MS2 test on this port.", raw_response=str(exc),
+        )
+    if reply is None:
+        return replace(
+            port, detected_device="MS2 did not reply", confidence="Low", protocol="",
+            notes="No MS2 reading in the three serial modes. Check the rear RS-232 cable and the meter toggle.",
+            raw_response="",
+        )
+    return replace(
+        port, detected_device="Bartington MS2", confidence="High", protocol=reply.framing,
+        notes="The meter returned a signed four-digit reading in response to the measure command.",
+        raw_response=repr(reply.reply),
+    )
 
 
 def classify_adapter(info: list_ports.ListPortInfo) -> str:

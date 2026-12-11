@@ -10,6 +10,7 @@ Lightweight operator utility for finding RAPID serial devices on Windows before 
   - SQUID magnetometer at `1200,N,8,1`
   - Quicksilver motor controllers at `57600,N,8,2`
   - 908A gaussmeter through the legacy `gm0.dll` driver when that DLL is installed
+- Tests a selected COM port for a Bartington MS2 on request
 - Shows legacy VB6 default role hints:
   - `COM3` Vacuum
   - `COM4` Up/Down motor
@@ -38,4 +39,9 @@ The scanner currently makes high-confidence identifications for:
 - Quicksilver motor controller serial lines
 - 908A gaussmeter ports, but only when `gm0.dll` is present on the machine or exposed through `RAPID_GM0_DLL`
 
-Vacuum, susceptibility, and AF ports are shown with adapter metadata and VB6 legacy hints, but they are not force-probed with control commands because the current converted codebase does not expose a read-only identity command for those devices.
+For a Bartington MS2, center the meter's Measure/Zero toggle, select its COM
+port in the table, and click **Test MS2 on selected port**. The test requests
+a reading in each of the meter's three serial modes until it receives a valid
+response. The row shows the matching framing and the raw response. On the
+Berkeley station, P4 maps to COM6. Vacuum and AF ports are listed with their
+Windows adapter details and legacy role hints.
