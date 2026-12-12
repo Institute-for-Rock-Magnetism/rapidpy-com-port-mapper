@@ -1283,7 +1283,16 @@ def main() -> int:
     apply_glassmorphism_theme(app)
     assets_dir = Path(__file__).resolve().parent.parent / "assets"
     set_app_icon(app, "com_port_mapper_icon.png", assets_dir)
-    window = MainWindow()
+    if '--tray-ports' in sys.argv:
+        from .tray_ports import TrayPortsDialog
+        try:
+            window = TrayPortsDialog()
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            QtWidgets.QMessageBox.warning(None, 'Tray ports unavailable',
+                'Check the saved RAPID profile and import the approved XY map in Settings first.')
+            return 1
+    else:
+        window = MainWindow()
     set_app_icon(window, "com_port_mapper_icon.png", assets_dir)
     window.show()
     return app.exec()
