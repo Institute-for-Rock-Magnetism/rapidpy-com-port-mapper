@@ -31,6 +31,19 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
+## Offline 2G tray ports (bench source)
+
+The normal launch starts an active sweep. For offline editing run
+`python RapidPy/com_port_mapper/main.py --tray-ports` from the repository root.
+Save the imported XY motor map in RAPID No-Comm mode and close RAPID first.
+This dialog lists Windows ports without probes and edits the existing RAPID profile
+(`RAPID_CONFIG` or `%USERPROFILE%\.rapid\config.json`). Check physical labels independently.
+**Save tray ports** sets the SQUID port at 1200 N,8,1, the X/Y/lift/turn ports
+at 57600 N,8,2 with address 16 each, and the changer port to X. It rejects duplicate
+assignments including enabled vacuum and susceptibility ports. Use RAPID Settings
+or INI import for the motor map, lift targets and calibration. Standalone profiles
+are separate. This editor is for the separate-port 2G tray only.
+
 ## Probe Scope
 
 The scanner currently makes high-confidence identifications for:
