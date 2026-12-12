@@ -11,10 +11,10 @@ from serial.tools import list_ports
 
 from rapidpy_common.gaussmeter import GaussmeterReleaseError, probe_gaussmeter_port
 from rapidpy_common.hardware import HardwareError, MotorSerialClient
+from rapidpy_common.squid_probe import probe_squid
 from susceptibility_meter.port_probe import DiagnosticReleaseError, probe_ms2
 
 
-FLOAT_RE = re.compile(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?")
 COM_PORT_RE = re.compile(r"COM(\d+)$", re.IGNORECASE)
 PCI_KEYWORDS = (
     "enhanced",
@@ -288,18 +288,10 @@ def _probe_squid(port: str) -> ProtocolMatch | None:
             timeout=0.25,
             write_timeout=0.25,
         ) as ser:
-            ser.reset_input_buffer()
-            ser.reset_output_buffer()
-            _write_squid_command(ser, "ALC")
-            time.sleep(0.08)
-            _write_squid_command(ser, "ALD")
-            time.sleep(0.12)
-            count_response = _query_squid(ser, "XSC")
-            data_response = _query_squid(ser, "XSD")
-            count = _extract_float(count_response)
-            data = _extract_float(data_response)
-            if count is None or data is None:
+            replies = probe_squid(ser)
+            if replies is None:
                 return None
+            count_response, data_response = replies
 
             return ProtocolMatch(
                 device="SQUID magnetometer",
@@ -348,38 +340,6 @@ def _query_line(ser: serial.Serial, command: str) -> str:
     ser.reset_input_buffer()
     _write_line(ser, command)
     return ser.read_until(b"\r").decode("ascii", errors="ignore").strip()
-
-
-def _write_squid_command(ser: serial.Serial, command: str) -> None:
-    ser.write(f"\r{command}\r".encode("ascii", errors="ignore"))
-    ser.flush()
-
-
-def _query_squid(ser: serial.Serial, command: str, timeout_s: float = 0.35) -> str:
-    ser.reset_input_buffer()
-    _write_squid_command(ser, command)
-    deadline = time.monotonic() + timeout_s
-    chunks = bytearray()
-    while time.monotonic() < deadline:
-        byte = ser.read(1)
-        if not byte:
-            continue
-        if byte == b"\r":
-            if chunks:
-                break
-            continue
-        chunks.extend(byte)
-    return chunks.decode("ascii", errors="ignore").strip()
-
-
-def _extract_float(response: str) -> float | None:
-    match = FLOAT_RE.search(response)
-    if match is None:
-        return None
-    try:
-        return float(match.group(0))
-    except ValueError:
-        return None
 
 
 def _is_busy_port_error(exc: BaseException) -> bool:
