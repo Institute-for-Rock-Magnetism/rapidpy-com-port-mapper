@@ -1295,4 +1295,9 @@ def main() -> int:
         window = MainWindow()
     set_app_icon(window, "com_port_mapper_icon.png", assets_dir)
     window.show()
+    from rapidpy_common.updates import start_module_updates
+    from . import __version__
+
+    start_module_updates(window, "com_port_mapper", "RapidPy COM Port Mapper", __version__,
+                         layout=getattr(window, "update_row", None))
     return app.exec()

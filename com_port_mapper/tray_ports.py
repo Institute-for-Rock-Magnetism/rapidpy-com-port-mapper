@@ -94,9 +94,12 @@ class TrayPortsDialog(QtWidgets.QDialog):
             layout.addRow(f'{name} (saved {current})', fields[key])
         status = QtWidgets.QLabel()
         layout.addRow(status)
+        self.update_row = QtWidgets.QHBoxLayout()
+        self.update_row.addStretch()
         save = QtWidgets.QPushButton('Save tray ports')
         save.setAutoDefault(False)
         layout.addRow(save)
+        layout.addRow(self.update_row)
 
         def values():
             return {key: field.text() for key, field in fields.items()}
