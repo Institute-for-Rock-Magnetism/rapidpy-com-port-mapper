@@ -1,5 +1,7 @@
 # RapidPy COM Port Mapper
 
+> Part of [RAPID](https://github.com/Institute-for-Rock-Magnetism/RAPID), the IRM 2G SQUID magnetometer software. This repository is pinned in RAPID at `RapidPy/com_port_mapper`; build, install and test it from a RAPID checkout ([module repositories](https://github.com/Institute-for-Rock-Magnetism/RAPID/blob/main/docs/MODULE_REPOS.md)). It has its own version and releases. License: GPL-3.0.
+
 Lightweight operator utility for finding RAPID serial devices on Windows before launching a subsystem app.
 
 ## What It Does
