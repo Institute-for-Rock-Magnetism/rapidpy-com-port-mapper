@@ -15,6 +15,7 @@ def _bootstrap_common_imports() -> None:
 
 
 _bootstrap_common_imports()
+from rapidpy_common.layout_store import allow_maximize
 from rapidpy_common.gaussmeter import find_gm0_dll, find_usb5100_dll, find_usb5100_helper
 from rapidpy_common.hardware_safety import HardwareSafetyError, HardwareSafetyStore, default_safety_path
 from rapidpy_common.safety_ui import LifecycleRunner, SafetyBanner, ask_close_unverified
@@ -476,7 +477,7 @@ class MainWindow(QtWidgets.QMainWindow):
             (min(960, area.width()), min(620, area.height())),
         )
         self.setMinimumSize(min(960, area.width()), min(620, area.height()))
-        self.setMaximumSize(area.width(), area.height())
+        allow_maximize(self)  # a maximum size would remove the Maximize button
         if not (self.isMaximized() or self.isFullScreen()):
             self.resize(width, height)
 
