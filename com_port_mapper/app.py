@@ -1274,6 +1274,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
 def main() -> int:
     app = QtWidgets.QApplication(sys.argv)
+    from rapidpy_common import gui_gc
+    gui_gc.install(app)  # worker threads must never free cyclic Qt garbage
     apply_window_bounds_guard(app)
     apply_glassmorphism_theme(app)
     assets_dir = Path(__file__).resolve().parent.parent / "assets"
