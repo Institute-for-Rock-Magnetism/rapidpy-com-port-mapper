@@ -13,6 +13,12 @@ Lightweight operator utility for finding RAPID serial devices on Windows before 
   - Quicksilver motor controllers at `57600,N,8,2`
   - 908A gaussmeter through the legacy `gm0.dll` driver when that DLL is installed
 - Tests a selected COM port for a Bartington MS2 on request
+- Lets you arrange the panels: drag a title to move one, drag a gap to resize, and
+  double-click a title to fill the window. The arrangement is saved when the app
+  closes. **Reset Layout** restores the default.
+- Finds the MCC USB-234 on each sweep and lists what each output controls, with its
+  screw-terminal pin. It only reads the USB device list: no output is opened or switched.
+  Needs MCC InstaCal
 - Shows legacy VB6 default role hints:
   - `COM3` Vacuum
   - `COM4` Up/Down motor
